@@ -128,6 +128,9 @@ class ZfsAutobackup(ZfsAuto):
 
         group = parser.add_argument_group("Thinner options")
         group.add_argument('--no-thinning', action='store_true', help="Do not destroy any snapshots.")
+        group.add_argument('--no-thinning-missing', action='store_true',
+                           help="Do not thin the snapshots of target datasets that are missing on the source, "
+                                "keeping their whole history. They are only reported. Implied by --no-thinning.")
         group.add_argument('--keep-source', metavar='SCHEDULE', type=str, default="10,1d1w,1w1m,1m1y",
                            help='Thinning schedule for old source snapshots. Default: %(default)s')
         group.add_argument('--keep-target', metavar='SCHEDULE', type=str, default="10,1d1w,1w1m,1m1y",
@@ -170,6 +173,20 @@ class ZfsAutobackup(ZfsAuto):
 
         # if self.args.progress:
         #     self.clear_progress()
+
+    def report_missing_targets(self, target_dataset, used_target_datasets):
+        """report target datasets that are missing on the source, without thinning them.
+        Parents of used target datasets are not reported, as they only hold the hierarchy.
+        :type used_target_datasets: list[ZfsDataset]
+        :type target_dataset: ZfsDataset
+        """
+
+        for dataset in target_dataset.recursive_datasets:
+            if dataset in used_target_datasets:
+                continue
+            prefix = dataset.name + "/"
+            if not any(used.name.startswith(prefix) for used in used_target_datasets):
+                dataset.verbose("Missing on source, not thinning")
 
     # NOTE: this method also uses self.args. args that need extra processing are passed as function parameters:
     def destroy_missing_targets(self, target_dataset, used_target_datasets):
@@ -408,7 +425,9 @@ class ZfsAutobackup(ZfsAuto):
 
 
         target_path_dataset = target_node.get_dataset(self.args.target_path)
-        if not self.args.no_thinning:
+        if self.args.no_thinning_missing:
+            self.report_missing_targets(target_dataset=target_path_dataset, used_target_datasets=target_datasets)
+        elif not self.args.no_thinning:
             self.thin_missing_targets(target_dataset=target_path_dataset, used_target_datasets=target_datasets)
 
         if self.args.destroy_missing is not None:
